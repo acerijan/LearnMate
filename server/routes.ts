@@ -4,6 +4,8 @@ import { storage } from "./storage";
 import multer from "multer";
 import { parseDocument } from "./fileParser";
 import { insertDocumentSchema, insertChatMessageSchema } from "@shared/schema";
+import { documentIndexService } from "./services/documentIndexService";
+import { contentNavigationService } from "./services/contentNavigationService";
 import path from "path";
 import fs from "fs";
 
@@ -64,6 +66,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       const document = await storage.createDocument(documentData);
       
+      // Index the document using BST for efficient searching
+      documentIndexService.indexDocument(document.id, parsed.text);
+      
+      // Build A* navigation graph for content navigation
+      contentNavigationService.buildGraph(document.id, parsed.text);
+      
       // Update status to ready after successful processing
       const updatedDocument = await storage.updateDocument(document.id, { 
         status: 'ready' as const 
@@ -113,6 +121,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (fs.existsSync(document.filePath)) {
         fs.unlinkSync(document.filePath);
       }
+      
+      // Remove the document index and navigation graph
+      documentIndexService.removeIndex(req.params.id);
+      contentNavigationService.removeGraph(req.params.id);
       
       await storage.deleteDocument(req.params.id);
       res.json({ success: true });
@@ -224,6 +236,107 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json(result);
     } catch (error) {
       res.status(500).json({ error: 'Failed to save quiz result' });
+    }
+  });
+
+  // BST Search - Find words in document index
+  app.get("/api/documents/:documentId/search", async (req, res) => {
+    try {
+      const { word, prefix } = req.query;
+      
+      if (word) {
+        const result = documentIndexService.searchInDocument(
+          req.params.documentId, 
+          word as string
+        );
+        return res.json(result || { found: false });
+      }
+      
+      if (prefix) {
+        const words = documentIndexService.findWordsWithPrefix(
+          req.params.documentId,
+          prefix as string
+        );
+        return res.json({ words });
+      }
+      
+      res.status(400).json({ error: 'Provide either word or prefix parameter' });
+    } catch (error) {
+      res.status(500).json({ error: 'Search failed' });
+    }
+  });
+
+  // Get document index statistics
+  app.get("/api/documents/:documentId/index-stats", async (req, res) => {
+    try {
+      const stats = documentIndexService.getIndexStats(req.params.documentId);
+      const frequentWords = documentIndexService.getMostFrequentWords(req.params.documentId, 20);
+      res.json({ ...stats, frequentWords });
+    } catch (error) {
+      res.status(500).json({ error: 'Failed to get index stats' });
+    }
+  });
+
+  // A* Navigation - Get all sections in a document
+  app.get("/api/documents/:documentId/sections", async (req, res) => {
+    try {
+      const sections = contentNavigationService.getAllSections(req.params.documentId);
+      res.json(sections);
+    } catch (error) {
+      res.status(500).json({ error: 'Failed to get sections' });
+    }
+  });
+
+  // A* Navigation - Find path between sections
+  app.get("/api/documents/:documentId/navigate", async (req, res) => {
+    try {
+      const { from, to } = req.query;
+      if (!from || !to) {
+        return res.status(400).json({ error: 'Provide from and to section IDs' });
+      }
+      
+      const path = contentNavigationService.findPath(
+        req.params.documentId,
+        from as string,
+        to as string
+      );
+      
+      res.json({ path: path || [] });
+    } catch (error) {
+      res.status(500).json({ error: 'Navigation failed' });
+    }
+  });
+
+  // A* Navigation - Get suggested next sections
+  app.get("/api/documents/:documentId/sections/:sectionId/suggestions", async (req, res) => {
+    try {
+      const limit = parseInt(req.query.limit as string) || 3;
+      const suggestions = contentNavigationService.getSuggestedNext(
+        req.params.documentId,
+        req.params.sectionId,
+        limit
+      );
+      res.json(suggestions);
+    } catch (error) {
+      res.status(500).json({ error: 'Failed to get suggestions' });
+    }
+  });
+
+  // A* Navigation - Find sections by keywords
+  app.post("/api/documents/:documentId/find-sections", async (req, res) => {
+    try {
+      const { keywords } = req.body;
+      if (!keywords || !Array.isArray(keywords)) {
+        return res.status(400).json({ error: 'Provide keywords array' });
+      }
+      
+      const sections = contentNavigationService.findSectionsByKeywords(
+        req.params.documentId,
+        keywords
+      );
+      res.json(sections);
+    } catch (error) {
+      res.status(500).json({ error: 'Section search failed' });
     }
   });
 

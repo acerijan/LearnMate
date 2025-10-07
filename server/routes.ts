@@ -6,6 +6,7 @@ import { parseDocument } from "./fileParser";
 import { insertDocumentSchema, insertChatMessageSchema } from "@shared/schema";
 import { documentIndexService } from "./services/documentIndexService";
 import { contentNavigationService } from "./services/contentNavigationService";
+import { generateChatResponse, generateFlashcards, generateQuiz, generateStudyGuide, generateDocumentSummary } from "./services/llmService";
 import path from "path";
 import fs from "fs";
 
@@ -72,9 +73,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Build A* navigation graph for content navigation
       contentNavigationService.buildGraph(document.id, parsed.text);
       
+      // Generate summary using LLM
+      const summary = await generateDocumentSummary(parsed.text);
+      
       // Update status to ready after successful processing
       const updatedDocument = await storage.updateDocument(document.id, { 
-        status: 'ready' as const 
+        status: 'ready' as const,
+        summary
       });
       
       res.json(updatedDocument);
@@ -146,22 +151,39 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Send chat message
   app.post("/api/chat/:documentId", async (req, res) => {
     try {
-      const { content, role } = req.body;
+      const { content } = req.body;
       
-      const messageData = {
+      // Save user message
+      const userMessage = await storage.createChatMessage({
         documentId: req.params.documentId,
-        role,
+        role: 'user',
         content,
         citations: null
-      };
+      });
       
-      const message = await storage.createChatMessage(messageData);
+      // Get document for context
+      const document = await storage.getDocument(req.params.documentId);
+      if (!document) {
+        return res.status(404).json({ error: 'Document not found' });
+      }
       
-      // TODO: Integrate with LLM for AI responses
-      // This will be implemented in the next task
+      // Generate AI response using RAG
+      const llmResponse = await generateChatResponse(content, {
+        documentId: req.params.documentId,
+        documentContent: document.content
+      });
       
-      res.json(message);
+      // Save assistant message
+      const assistantMessage = await storage.createChatMessage({
+        documentId: req.params.documentId,
+        role: 'assistant',
+        content: llmResponse.answer,
+        citations: llmResponse.citations
+      });
+      
+      res.json({ userMessage, assistantMessage });
     } catch (error) {
+      console.error('Chat error:', error);
       res.status(500).json({ error: 'Failed to send message' });
     }
   });
@@ -176,7 +198,41 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Create flashcard
+  // Generate flashcards using LLM
+  app.post("/api/flashcards/:documentId/generate", async (req, res) => {
+    try {
+      const { count = 10 } = req.body;
+      const document = await storage.getDocument(req.params.documentId);
+      
+      if (!document) {
+        return res.status(404).json({ error: 'Document not found' });
+      }
+      
+      const generatedFlashcards = await generateFlashcards(document.content, count);
+      
+      // Save flashcards to database
+      const savedFlashcards = await Promise.all(
+        generatedFlashcards.map(fc => 
+          storage.createFlashcard({
+            documentId: req.params.documentId,
+            front: fc.front,
+            back: fc.back,
+            difficulty: fc.difficulty as 'easy' | 'medium' | 'hard',
+            category: fc.category,
+            nextReview: null,
+            reviewCount: 0
+          })
+        )
+      );
+      
+      res.json(savedFlashcards);
+    } catch (error) {
+      console.error('Flashcard generation error:', error);
+      res.status(500).json({ error: 'Failed to generate flashcards' });
+    }
+  });
+
+  // Create flashcard manually
   app.post("/api/flashcards/:documentId", async (req, res) => {
     try {
       const flashcardData = {
@@ -214,7 +270,33 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Create quiz
+  // Generate quiz using LLM
+  app.post("/api/quizzes/:documentId/generate", async (req, res) => {
+    try {
+      const { questionCount = 5 } = req.body;
+      const document = await storage.getDocument(req.params.documentId);
+      
+      if (!document) {
+        return res.status(404).json({ error: 'Document not found' });
+      }
+      
+      const generatedQuiz = await generateQuiz(document.content, questionCount);
+      
+      // Save quiz to database
+      const quiz = await storage.createQuiz({
+        documentId: req.params.documentId,
+        title: generatedQuiz.title,
+        questions: generatedQuiz.questions
+      });
+      
+      res.json(quiz);
+    } catch (error) {
+      console.error('Quiz generation error:', error);
+      res.status(500).json({ error: 'Failed to generate quiz' });
+    }
+  });
+
+  // Create quiz manually
   app.post("/api/quizzes/:documentId", async (req, res) => {
     try {
       const quizData = {
@@ -337,6 +419,58 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json(sections);
     } catch (error) {
       res.status(500).json({ error: 'Section search failed' });
+    }
+  });
+
+  // Generate study guide using LLM
+  app.post("/api/study-topics/:documentId/generate", async (req, res) => {
+    try {
+      const document = await storage.getDocument(req.params.documentId);
+      
+      if (!document) {
+        return res.status(404).json({ error: 'Document not found' });
+      }
+      
+      const studyGuide = await generateStudyGuide(document.content);
+      
+      // Save topics to database
+      const savedTopics = await Promise.all(
+        studyGuide.topics.map(async (topic) => {
+          const mainTopic = await storage.createStudyTopic({
+            documentId: req.params.documentId,
+            title: topic.title,
+            description: topic.description,
+            difficulty: topic.difficulty as 'easy' | 'medium' | 'hard',
+            estimatedTime: topic.estimatedTime,
+            completed: false,
+            parentTopicId: null
+          });
+          
+          // Save subtopics if they exist
+          if (topic.subtopics) {
+            await Promise.all(
+              topic.subtopics.map(subtopic =>
+                storage.createStudyTopic({
+                  documentId: req.params.documentId,
+                  title: subtopic.title,
+                  description: subtopic.description,
+                  difficulty: subtopic.difficulty as 'easy' | 'medium' | 'hard',
+                  estimatedTime: subtopic.estimatedTime,
+                  completed: false,
+                  parentTopicId: mainTopic.id
+                })
+              )
+            );
+          }
+          
+          return mainTopic;
+        })
+      );
+      
+      res.json(savedTopics);
+    } catch (error) {
+      console.error('Study guide generation error:', error);
+      res.status(500).json({ error: 'Failed to generate study guide' });
     }
   });
 

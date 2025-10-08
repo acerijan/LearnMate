@@ -10,7 +10,7 @@ Configure the following environment variables:
 
 ```bash
 # Required: API Key for your LLM provider
-OPENAI_API_KEY=your-api-key-here
+OPENAI_API_KEY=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
 
 # Optional: Base URL for Qwen 2.5 or other OpenAI-compatible endpoints
 # If using OpenAI directly, leave this unset

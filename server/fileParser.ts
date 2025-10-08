@@ -1,4 +1,4 @@
-import * as pdfParse from 'pdf-parse';
+// import pdfParse from 'pdf-parse';
 import mammoth from 'mammoth';
 import { parseOfficeAsync } from 'officeparser';
 
@@ -9,7 +9,9 @@ export interface ParsedDocument {
 
 export async function parsePDF(buffer: Buffer): Promise<ParsedDocument> {
   try {
-    const data = await (pdfParse as any)(buffer);
+    const mod = await import('pdf-parse');
+    const pdfParseFn: any = (mod as any).default ?? (mod as any);
+    const data = await pdfParseFn(buffer);
     return {
       text: data.text,
       pageCount: data.numpages

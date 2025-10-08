@@ -1,39 +1,35 @@
 import { FlashcardViewer, type Flashcard } from '@/components/FlashcardViewer'
-
-// TODO: remove mock functionality - replace with real flashcard data from backend
-const mockFlashcards: Flashcard[] = [
-  {
-    id: '1',
-    front: 'What is machine learning?',
-    back: 'A subset of artificial intelligence that enables computers to learn and improve from experience without being explicitly programmed.',
-    difficulty: 'easy',
-    category: 'Fundamentals',
-  },
-  {
-    id: '2',
-    front: 'What are the three main types of machine learning?',
-    back: 'Supervised learning, unsupervised learning, and reinforcement learning.',
-    difficulty: 'medium',
-    category: 'Types',
-  },
-  {
-    id: '3',
-    front: 'Explain the concept of overfitting in machine learning.',
-    back: 'Overfitting occurs when a model learns the training data too well, including noise and fluctuations, resulting in poor performance on new, unseen data.',
-    difficulty: 'hard',
-    category: 'Concepts',
-  }
-]
+import { useQuery, useMutation } from '@tanstack/react-query'
+import { apiRequest, queryClient } from '@/lib/queryClient'
+import { useRoute } from 'wouter'
 
 export default function Flashcards() {
+  const [, params] = useRoute('/flashcards/:documentId')
+  const documentId = params?.documentId || 'default'
+  const { data: cards = [] } = useQuery<Flashcard[]>({
+    queryKey: ['api', 'flashcards', documentId],
+  })
+
+  const rateMutation = useMutation({
+    mutationFn: async ({ card, rating }: { card: Flashcard; rating: 'easy' | 'medium' | 'hard' }) => {
+      await apiRequest('PATCH', `/api/flashcards/${card.id}`, { difficulty: rating })
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['api', 'flashcards', documentId] })
+  })
+
+  const generateMutation = useMutation({
+    mutationFn: async () => {
+      await apiRequest('POST', `/api/flashcards/${documentId}/generate`, { count: 10 })
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['api', 'flashcards', documentId] })
+  })
+
   const handleCardUpdate = (card: Flashcard, rating: 'easy' | 'medium' | 'hard') => {
-    console.log(`Card ${card.id} rated as: ${rating}`)
-    // TODO: remove mock functionality - implement spaced repetition algorithm to schedule next review
+    rateMutation.mutate({ card, rating })
   }
 
   const handleCreateNew = () => {
-    console.log('Creating new flashcard')
-    // TODO: remove mock functionality - implement flashcard creation form or auto-generation from documents
+    generateMutation.mutate()
   }
 
   return (
@@ -46,7 +42,7 @@ export default function Flashcards() {
       </div>
       
       <FlashcardViewer 
-        cards={mockFlashcards}
+        cards={cards}
         onCardUpdate={handleCardUpdate}
         onCreateNew={handleCreateNew}
       />

@@ -39,6 +39,16 @@ export async function generateChatResponse(
   context: ChatContext
 ): Promise<LLMResponse> {
   try {
+    if (!process.env.OPENAI_API_KEY) {
+      // Fallback: simple keyword-based answer when no LLM configured
+      const keywords = (question.toLowerCase().match(/\b[a-z]{4,}\b/g) || []).slice(0, 5);
+      const sections = extractRelevantSections(context.documentContent, keywords);
+      const snippet = sections.slice(0, 2).join("\n\n").slice(0, 500);
+      return {
+        answer: snippet || "LLM is not configured. Please set OPENAI_API_KEY to enable AI responses.",
+        citations: extractCitations(snippet, sections)
+      };
+    }
     // Extract keywords from question
     const questionWords = question.toLowerCase().match(/\b[a-z]{4,}\b/g) || [];
     
@@ -99,6 +109,17 @@ export async function generateFlashcards(
   count: number = 10
 ): Promise<Array<{ front: string; back: string; difficulty: string; category: string }>> {
   try {
+    if (!process.env.OPENAI_API_KEY) {
+      // Basic deterministic fallback without LLM
+      const sentences = documentContent.split(/(?<=[.!?])\s+/).filter(Boolean);
+      const cards = sentences.slice(0, count).map((s, i) => ({
+        front: `What is a key point #${i + 1}?`,
+        back: s.slice(0, 200),
+        difficulty: "easy",
+        category: "general"
+      }));
+      return cards;
+    }
     const response = await openai.chat.completions.create({
       model: MODEL_NAME,
       messages: [
@@ -144,6 +165,20 @@ export async function generateQuiz(
   }>;
 }> {
   try {
+    if (!process.env.OPENAI_API_KEY) {
+      // Simple fallback quiz generator
+      const base = documentContent.split(/\n\n+/).filter(Boolean).slice(0, questionCount);
+      return {
+        title: "Practice Quiz",
+        questions: base.map((b, idx) => ({
+          question: `Which statement best matches section #${idx + 1}?`,
+          options: ["A", "B", "C", "D"],
+          correctAnswer: 0,
+          explanation: b.slice(0, 150),
+          category: "general"
+        }))
+      };
+    }
     const response = await openai.chat.completions.create({
       model: MODEL_NAME,
       messages: [
@@ -201,6 +236,19 @@ export async function generateStudyGuide(
   }>;
 }> {
   try {
+    if (!process.env.OPENAI_API_KEY) {
+      // Simple fallback study guide
+      const sections = documentContent.split(/\n\n+/).filter(Boolean).slice(0, 5);
+      return {
+        topics: sections.map((s, i) => ({
+          title: `Topic ${i + 1}`,
+          description: s.slice(0, 200),
+          difficulty: "medium",
+          estimatedTime: 10,
+          subtopics: []
+        }))
+      };
+    }
     const response = await openai.chat.completions.create({
       model: MODEL_NAME,
       messages: [
@@ -243,6 +291,10 @@ Respond with JSON in this format:
  */
 export async function generateDocumentSummary(documentContent: string): Promise<string> {
   try {
+    if (!process.env.OPENAI_API_KEY) {
+      const first = documentContent.split(/\n\n+/)[0] || documentContent.slice(0, 300);
+      return first.slice(0, 300);
+    }
     const response = await openai.chat.completions.create({
       model: MODEL_NAME,
       messages: [

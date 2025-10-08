@@ -1,9 +1,16 @@
 import { ChatInterface } from '@/components/ChatInterface'
+import { useRoute } from 'wouter'
 
 export default function Chat() {
-  const handleSendMessage = (message: string) => {
-    console.log('Message sent:', message)
-    // TODO: remove mock functionality - integrate with RAG backend for document-based responses
+  const [, params] = useRoute('/chat/:documentId')
+  const documentId = params?.documentId || 'default'
+  const handleSendMessage = async (message: string) => {
+    await fetch(`/api/chat/${documentId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: message }),
+      credentials: 'include'
+    })
   }
 
   return (
@@ -15,10 +22,7 @@ export default function Chat() {
         </p>
       </div>
       
-      <ChatInterface 
-        documentName="Machine Learning Fundamentals.pdf"
-        onSendMessage={handleSendMessage}
-      />
+      <ChatInterface onSendMessage={handleSendMessage} />
     </div>
   )
 }
